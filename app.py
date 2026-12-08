@@ -4,7 +4,7 @@ import requests
 import pandas as pd
 
 st.set_page_config(
-    page_title="SMART MANAGEMENT SYSTEM",
+    page_title="Smart Farmer Weather & Crop Advisory",
     page_icon="🌱",
     layout="wide"
 )
@@ -84,7 +84,7 @@ def save_farmer(name, district, taluka, village, mobile, land):
         """, (name, district, taluka, village, mobile, land))
 
 def delete_farmer(farmer_id):
-    conn = sqlite3.connect("smart_farm.db")
+    conn = sqlite3.connect(DB)
     cursor = conn.cursor()
 
     cursor.execute(
@@ -95,8 +95,9 @@ def delete_farmer(farmer_id):
     conn.commit()
     conn.close()
 
+
 def update_farmer(farmer_id, name, district, taluka, village, mobile, land):
-    conn = sqlite3.connect("smart_farm.db")
+    conn = sqlite3.connect(DB)
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -172,8 +173,8 @@ div[data-testid="stMetric"] {
 
 # LANGUAGE
 st.sidebar.markdown("""
-### 🌱 SMART
-### स्मार्ट 
+### 🌱 Smart Farmer
+### Weather & Crop Advisory
 """)
 
 lang = st.sidebar.selectbox(
@@ -213,16 +214,16 @@ st.sidebar.caption("COPA ITI Project")
 if page == menu[0]:
 
     st.markdown("""
-    <div class="hero">
-      <h1>🌱 SMART </h1>
-      <h2>MANAGEMENT SYSTEM</h2>
-      <p>स्मार्ट मॅनेजमेंट सिस्टीम</p>
-    </div>
+     <div class="hero">
+  <h1>🌱 Smart Farmer</h1>
+  <h2>Weather & Crop Advisory</h2>
+  <p>स्मार्ट शेतकरी हवामान आणि पीक मार्गदर्शन प्रणाली</p>
+  </div>
     """, unsafe_allow_html=True)
 
     st.subheader(
-        "SMART FARM मध्ये आपले स्वागत आहे!"
-        if mr else "Welcome to SMART FARM!"
+    "Smart Farmer Weather & Crop Advisory मध्ये आपले स्वागत आहे!"
+    if mr else "Welcome to Smart Farmer Weather & Crop Advisory!"
     )
 
     st.write(
@@ -591,7 +592,7 @@ elif page == menu[4]:
                 edit_land = st.number_input(
                     "Land (Acres)",
                     min_value=0.0,
-                    value=float(farmer["Land (Acres)"])
+                    value=float(farmer["Land (Acres)"]),step=0.5
                 )
 
                 update = st.form_submit_button("Update Record")
@@ -649,13 +650,11 @@ else:
 
     st.title("ℹ️ " + page)
 
-    st.markdown(
-        "## 🌱 SMART FARM"
-    )
+    st.markdown("## 🌱 Smart Farmer Weather & Crop Advisory")
 
     st.subheader(
-        "Smart Agriculture Management System"
-    )
+    "Smart Farmer Weather & Crop Advisory"
+)
 
     st.write(
         "Python, Streamlit आणि SQLite वापरून तयार केलेला "
@@ -670,8 +669,6 @@ else:
         "Kunal Khare",
         "Prathamesh Aware",
         "Ritesh Dhakne",
-        "Ganesh Shinde",
-        "Sanket Khare"
     ]
 
     for i, student in enumerate(students, start=1):
@@ -690,6 +687,7 @@ else:
 st.markdown("---")
 
 st.caption(
-    "🌱 SMART MANAGEMENT SYSTEM | "
-    "स्मार्ट मॅनेजमेंट सिस्टीम"
+    "🌱 Smart Farmer Weather & Crop Advisory"
 )
+
+st.success("Smart Management System Updated Successfully!")
