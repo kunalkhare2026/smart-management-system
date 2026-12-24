@@ -2,412 +2,932 @@ import streamlit as st
 import sqlite3
 import requests
 import pandas as pd
-from datetime import date, datetime
 
-# -------------------------------------------------
-# PAGE SETTINGS
-# -------------------------------------------------
 st.set_page_config(
     page_title="Smart Farmer Weather & Crop Advisory",
     page_icon="🌱",
     layout="wide"
 )
 
-DB_NAME = "smart_farm.db"
+# MAHARASHTRA DISTRICT LIST
+@st.cache_data(ttl=86400)
+def get_districts():
+    url = "http://115.124.105.220/API/GetAllDistricts"
 
-# -------------------------------------------------
-# NATURE THEME
-# -------------------------------------------------
+    response = requests.post(url, timeout=20)
+    response.raise_for_status()
+
+    return response.json()
+
+DB = "smart_farm.db"
+
+# TALUKA LIST
+@st.cache_data(ttl=86400)
+def get_talukas(distcode):
+    url = (
+        "http://115.124.105.220/API/"
+        f"GetTalukasOfDistrict?distcode={distcode}"
+    )
+    response = requests.post(url, timeout=20)
+    response.raise_for_status()
+    return response.json()
+
+
+# VILLAGE LIST
+@st.cache_data(ttl=86400)
+def get_villages(distcode, talukacode):
+    url = (
+        "http://115.124.105.220/API/"
+        f"GetVillagesOfDistrictAndTaluka?"
+        f"distcode={distcode}&talukacode={talukacode}"
+    )
+    response = requests.post(url, timeout=20)
+    response.raise_for_status()
+    return response.json()
+
+
+# DATABASE
+def setup_db():
+    with sqlite3.connect(DB) as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS farmers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                village TEXT NOT NULL,
+                mobile TEXT NOT NULL,
+                land REAL NOT NULL
+            )
+        """)
+
+        columns = [
+            row[1] for row in
+            con.execute("PRAGMA table_info(farmers)").fetchall()
+        ]
+
+        if "district" not in columns:
+            con.execute(
+                "ALTER TABLE farmers ADD COLUMN district TEXT"
+            )
+
+        if "taluka" not in columns:
+            con.execute(
+                "ALTER TABLE farmers ADD COLUMN taluka TEXT"
+            )
+
+
+def save_farmer(name, district, taluka, village, mobile, land):
+    with sqlite3.connect(DB) as con:
+        con.execute("""
+            INSERT INTO farmers
+            (name, district, taluka, village, mobile, land)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (name, district, taluka, village, mobile, land))
+
+def delete_farmer(farmer_id):
+    conn = sqlite3.connect(DB)
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "DELETE FROM farmers WHERE id = ?",
+        (farmer_id,)
+    )
+
+    conn.commit()
+    conn.close()
+
+
+def update_farmer(farmer_id, name, district, taluka, village, mobile, land):
+    conn = sqlite3.connect(DB)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        UPDATE farmers
+        SET name = ?, district = ?, taluka = ?,
+            village = ?, mobile = ?, land = ?
+        WHERE id = ?
+    """, (name, district, taluka, village, mobile, land, farmer_id))
+
+    conn.commit()
+    conn.close()
+
+
+def read_farmers():
+    with sqlite3.connect(DB) as con:
+        return con.execute("""
+            SELECT id, name, district, taluka,
+                   village, mobile, land
+            FROM farmers
+            ORDER BY id DESC
+        """).fetchall()
+
+
+setup_db()
+
+# LOAD MAHARASHTRA DISTRICTS
+try:
+    districts = get_districts()
+
+    if not isinstance(districts, list):
+        raise ValueError("API ने जिल्ह्यांची यादी अपेक्षित स्वरूपात दिलेली नाही.")
+
+    district_options = [
+        d["districtnameenglish"] for d in districts
+    ]
+
+
+except Exception as e:
+    district_options = []
+    district_error = str(e)
+    st.error("District API Error:")
+    st.code(district_error)
+
+# PROFESSIONAL BLUE DESIGN
 st.markdown("""
 <style>
 .stApp {
-    background: linear-gradient(180deg, #f2f8ef 0%, #e8f3e5 100%);
+    background: #f2f7fc;
 }
 [data-testid="stSidebar"] {
-    background: #e0efdc;
+    background: #12385d;
 }
-h1, h2, h3 {
-    color: #245b36;
-}
-div.stButton > button {
-    background: #347a46;
-    color: white;
-    border: 0;
-    border-radius: 9px;
-    padding: 0.55rem 1rem;
-}
-div.stButton > button:hover {
-    background: #245b36;
+[data-testid="stSidebar"] * {
     color: white;
 }
 .hero {
-    background: linear-gradient(120deg, #245b36, #6eaa65);
-    color: white;
+    background: linear-gradient(120deg,#12385d,#2876a8);
     padding: 28px;
     border-radius: 16px;
-    margin-bottom: 20px;
+    color: white;
 }
-.small-note {
-    color: #55745a;
-    font-size: 14px;
+.hero h1, .hero p {
+    color: white;
+}
+div[data-testid="stMetric"] {
+    background: white;
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid #dce8f2;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# -------------------------------------------------
-# DATABASE
-# -------------------------------------------------
-def get_connection():
-    return sqlite3.connect(DB_NAME, check_same_thread=False)
+# LANGUAGE AND NAVIGATION
 
-def initialize_database():
-    with get_connection() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS farmers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                district TEXT,
-                taluka TEXT,
-                village TEXT,
-                mobile TEXT NOT NULL,
-                land REAL
-            )
-        """)
-        # Add newer columns safely if an older database exists.
-        columns = [row[1] for row in conn.execute("PRAGMA table_info(farmers)").fetchall()]
-        for column, definition in [
-            ("district", "TEXT"),
-            ("taluka", "TEXT"),
-            ("village", "TEXT"),
-            ("land", "REAL")
-        ]:
-            if column not in columns:
-                conn.execute(f"ALTER TABLE farmers ADD COLUMN {column} {definition}")
-        conn.commit()
+if "page_index" not in st.session_state:
+    st.session_state.page_index = 0
 
-initialize_database()
-
-# -------------------------------------------------
-# LANGUAGE
-# -------------------------------------------------
-language = st.sidebar.selectbox("भाषा / Language", ["मराठी", "English"])
-is_mr = language == "मराठी"
-
-labels = {
-    "home": "मुख्यपृष्ठ" if is_mr else "Home",
-    "registration": "शेतकरी नोंदणी" if is_mr else "Farmer Registration",
-    "weather": "हवामान माहिती" if is_mr else "Weather Information",
-    "crop": "पीक मार्गदर्शन" if is_mr else "Crop Guidance",
-    "records": "शेतकरी नोंदी" if is_mr else "Farmer Records",
-    "about": "आमच्याबद्दल" if is_mr else "About Us"
-}
-
-page = st.sidebar.radio(
-    "विभाग निवडा / Select Section",
-    list(labels.values())
+lang = st.selectbox(
+    "Language / भाषा",
+    ["मराठी", "English"]
 )
 
-# -------------------------------------------------
-# HOME
-# -------------------------------------------------
-if page == labels["home"]:
+mr = lang == "मराठी"
+
+if mr:
+    menu = [
+        "मुख्यपृष्ठ",
+        "शेतकरी नोंदणी",
+        "हवामान माहिती",
+        "पीक मार्गदर्शन",
+        "शेतकरी नोंदी",
+        "आमच्याबद्दल"
+    ]
+else:
+    menu = [
+        "Home",
+        "Farmer Registration",
+        "Weather Information",
+        "Crop Guidance",
+        "Farmer Records",
+        "About"
+    ]
+
+page = menu[st.session_state.page_index]
+
+# HIDE SIDEBAR
+st.markdown("""
+<style>
+[data-testid="stSidebar"] {
+    display: none;
+}
+[data-testid="collapsedControl"] {
+    display: none;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# BACK TO HOME BUTTON
+if st.session_state.page_index != 0:
+    if st.button("🏠 Home / मुख्यपृष्ठ"):
+        st.session_state.page_index = 0
+        st.rerun()
+
+# HOME PAGE
+if page == menu[0]:
+
     st.markdown("""
     <div class="hero">
-        <h1 style="color:white;">🌱 Smart Management System</h1>
-        <h3 style="color:white;">शेतकऱ्यांसाठी हवामान आणि पीक मार्गदर्शन</h3>
-        <p>Weather Information • Crop Guidance • Farmer Records</p>
+        <h1>🌱 Smart Management System</h1>
+        <h2>Weather & Crop Advisory</h2>
+        <p>स्मार्ट मॅनेजमेंट सिस्टीम</p>
     </div>
     """, unsafe_allow_html=True)
 
-    st.subheader("🌾 " + ("आपले स्वागत आहे" if is_mr else "Welcome"))
+    st.subheader(
+        "आपले स्वागत आहे!" if mr else "Welcome!"
+    )
+
     st.write(
-        "या प्रणालीद्वारे शेतकरी नोंदणी, हवामान माहिती, पीक मार्गदर्शन "
-        "आणि शेतकरी नोंदी व्यवस्थापित करता येतात."
-        if is_mr else
-        "Use this system to manage farmer registration, weather information, "
-        "crop guidance and farmer records."
+        "शेतकरी नोंदणी, हवामान माहिती आणि पीक मार्गदर्शन."
+        if mr else
+        "Farmer registration, weather information and crop guidance."
     )
 
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.metric("🌦️ " + ("हवामान" if is_mr else "Weather"), "Live")
-    with c2:
-        st.metric("🌱 " + ("पीक मार्गदर्शन" if is_mr else "Crop Guidance"), "6")
-    with c3:
-        with get_connection() as conn:
-            total = conn.execute("SELECT COUNT(*) FROM farmers").fetchone()[0]
-        st.metric("👨‍🌾 " + ("नोंदणीकृत शेतकरी" if is_mr else "Registered Farmers"), total)
+    farmers = read_farmers()
 
-# -------------------------------------------------
+    a, b, c = st.columns(3)
+
+    a.metric("👨‍🌾 शेतकरी" if mr else "👨‍🌾 Farmers", len(farmers))
+    b.metric("🌦️ Weather", "Live API")
+    c.metric("🌱 Crop Guidance", "Available")
+
+    st.subheader("मुख्य सुविधा / Main Features")
+
+    features = [
+        ("👨‍🌾 Farmer Registration", "शेतकरी नोंदणी", 1),
+        ("🌦️ Live Weather", "हवामान माहिती", 2),
+        ("🌱 Crop Guidance", "पीक मार्गदर्शन", 3),
+        ("📋 Farmer Records", "शेतकरी नोंदी", 4),
+        ("ℹ️ About Project", "प्रकल्पाबद्दल", 5)
+    ]
+
+    for english, marathi, index in features:
+        label = marathi if mr else english
+
+        if st.button(
+            label,
+            key=f"feature_{index}",
+            use_container_width=True
+        ):
+            st.session_state.page_index = index
+            st.rerun()
+
+
 # FARMER REGISTRATION
-# -------------------------------------------------
-elif page == labels["registration"]:
-    st.title("👨‍🌾 " + labels["registration"])
-    st.write("शेतकऱ्याची माहिती भरा / Enter farmer details")
+elif page == menu[1]:
 
-    with st.form("farmer_registration_form", clear_on_submit=True):
-        name = st.text_input("शेतकऱ्याचे नाव / Farmer Name")
-        district = st.text_input("जिल्हा / District")
-        taluka = st.text_input("तालुका / Taluka")
-        village = st.text_input("गाव / Village")
-        mobile = st.text_input("मोबाईल क्रमांक / Mobile Number", max_chars=10)
-        land = st.number_input("जमीन (एकर) / Land (Acres)", min_value=0.0, step=0.5)
-        submitted = st.form_submit_button("नोंदणी करा / Register")
+    st.title("👨‍🌾 " + page)
 
-    if submitted:
-        if not name.strip() or not mobile.strip():
-            st.error("नाव आणि मोबाईल क्रमांक आवश्यक आहे." if is_mr else "Name and mobile number are required.")
-        elif not mobile.isdigit() or len(mobile) != 10:
-            st.error("मोबाईल क्रमांक 10 अंकी असावा." if is_mr else "Mobile number must contain 10 digits.")
-        elif land <= 0:
-            st.error("जमीन 0 पेक्षा जास्त असावी." if is_mr else "Land must be greater than 0.")
-        else:
-            with get_connection() as conn:
-                conn.execute("""
-                    INSERT INTO farmers (name, district, taluka, village, mobile, land)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, (name.strip(), district.strip(), taluka.strip(), village.strip(), mobile, land))
-                conn.commit()
-            st.success("शेतकरी नोंदणी यशस्वी झाली!" if is_mr else "Farmer registered successfully!")
+    if not district_options:
+        st.error("जिल्ह्यांची यादी उपलब्ध नाही.")
+        st.stop()
 
-# -------------------------------------------------
-# WEATHER
-# -------------------------------------------------
-elif page == labels["weather"]:
-    st.title("🌦️ " + labels["weather"])
-    city = st.text_input(
-        "शहराचे नाव / City name",
-        placeholder="Chandvad"
+    try:
+        district = st.selectbox(
+            "जिल्हा निवडा / Select District",
+            district_options,
+            key="registration_district"
+        )
+
+        selected_district = next(
+            d for d in districts
+            if d["districtnameenglish"] == district
+        )
+
+        distcode = selected_district["districtcode"]
+
+        # TALUKA
+        talukas = get_talukas(distcode)
+
+        taluka_options = [
+            t["subdistrictnameenglish"] for t in talukas
+        ]
+
+        if not taluka_options:
+            st.warning("तालुक्यांची यादी उपलब्ध नाही.")
+            st.stop()
+
+        taluka = st.selectbox(
+            "तालुका निवडा / Select Taluka",
+            taluka_options,
+            key="registration_taluka"
+        )
+
+        selected_taluka = next(
+            t for t in talukas
+            if t["subdistrictnameenglish"] == taluka
+        )
+
+        talukacode = selected_taluka["subdistrictcode"]
+
+        # VILLAGE
+        villages = get_villages(distcode, talukacode)
+
+        village_options = [
+            v["villagenameenglish"] for v in villages
+        ]
+
+        if not village_options:
+            st.warning("गावांची यादी उपलब्ध नाही.")
+            st.stop()
+
+        village = st.selectbox(
+            "गाव निवडा / Select Village",
+            village_options,
+            key="registration_village"
+        )
+
+    except Exception as e:
+        st.error(f"यादी लोड करताना समस्या: {e}")
+        st.stop()
+
+    name = st.text_input(
+        "शेतकऱ्याचे नाव / Farmer Name",
+        key="registration_name"
     )
 
-    if st.button("हवामान पाहा / Get Weather"):
+    mobile = st.text_input(
+        "मोबाईल नंबर / Mobile Number",
+        max_chars=10,
+        key="registration_mobile"
+    )
+
+    land = st.number_input(
+        "शेतीचे क्षेत्र (एकर) / Land (Acres)",
+        min_value=0.0,
+        step=0.5,
+        key="registration_land"
+    )
+
+    if st.button("माहिती नोंदवा / Save Details"):
+
+        if not name.strip():
+            st.warning("शेतकऱ्याचे नाव भरा.")
+
+        elif not mobile.isdigit() or len(mobile) != 10:
+            st.warning("योग्य 10 अंकी मोबाईल नंबर भरा.")
+
+        elif land <= 0:
+            st.warning("शेतीचे क्षेत्र भरा.")
+
+        else:
+            save_farmer(
+                name,
+                district,
+                taluka,
+                village,
+                mobile,
+                land
+            )
+
+            st.success("माहिती यशस्वीरित्या सेव्ह झाली!")
+
+
+# WEATHER INFORMATION
+elif page == menu[2]:
+
+    st.title("🌿 हवामान माहिती")
+    st.caption("आजचे हवामान आणि पुढील 7 दिवसांचा अंदाज")
+
+    city = st.text_input(
+        "शहराचे नाव टाका",
+        placeholder="चांदवड",
+        key="weather_city"
+    )
+
+    if st.button("🌤️ हवामान पाहा", use_container_width=True):
+
         if not city.strip():
-            st.warning("शहराचे नाव टाका." if is_mr else "Please enter a city name.")
+            st.warning("कृपया शहराचे नाव टाका.")
+
         else:
             try:
-                search_city = "Chandvad" if city.strip().lower() in ["chandvad", "chandwad", "चांदवड"] else city.strip()
-                geo_url = "https://geocoding-api.open-meteo.com/v1/search"
-                geo_response = requests.get(
-                    geo_url,
-                    params={"name": search_city, "count": 1, "language": "en", "format": "json"},
+                # LOCATION
+                if city.strip().lower() in [
+                    "chandvad", "chandwad", "चांदवड"
+                ]:
+                    loc = {
+                        "name": "चांदवड",
+                        "country": "India",
+                        "latitude": 20.33,
+                        "longitude": 74.24
+                    }
+
+                else:
+                    g = requests.get(
+                        "https://geocoding-api.open-meteo.com/v1/search",
+                        params={
+                            "name": city.strip(),
+                            "count": 10,
+                            "language": "en"
+                        },
+                        timeout=15
+                    )
+
+                    g.raise_for_status()
+                    results = g.json().get("results", [])
+
+                    if not results:
+                        st.error("शहर सापडले नाही.")
+                        st.stop()
+
+                    loc = results[0]
+
+                # WEATHER API
+                r = requests.get(
+                    "https://api.open-meteo.com/v1/forecast",
+                    params={
+                        "latitude": loc["latitude"],
+                        "longitude": loc["longitude"],
+
+                        "current": (
+                            "temperature_2m,"
+                            "relative_humidity_2m,"
+                            "apparent_temperature,"
+                            "precipitation,"
+                            "wind_speed_10m,"
+                            "weather_code"
+                        ),
+
+                        "hourly": "temperature_2m",
+
+                        "daily": (
+                            "temperature_2m_max,"
+                            "temperature_2m_min,"
+                            "precipitation_probability_max"
+                        ),
+
+                        "forecast_days": 7,
+                        "timezone": "auto"
+                    },
                     timeout=20
                 )
-                geo_response.raise_for_status()
-                geo_data = geo_response.json()
 
-                if not geo_data.get("results"):
-                    st.error("शहर सापडले नाही. नाव तपासा." if is_mr else "City not found. Check the name.")
-                else:
-                    place = geo_data["results"][0]
-                    lat, lon = place["latitude"], place["longitude"]
-                    forecast_url = "https://api.open-meteo.com/v1/forecast"
-                    forecast_response = requests.get(
-                        forecast_url,
-                        params={
-                            "latitude": lat,
-                            "longitude": lon,
-                            "current": "temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m",
-                            "hourly": "temperature_2m,apparent_temperature",
-                            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-                            "forecast_days": 7,
-                            "timezone": "auto"
-                        },
-                        timeout=20
-                    )
-                    forecast_response.raise_for_status()
-                    weather = forecast_response.json()
-                    current = weather["current"]
+                r.raise_for_status()
+                data = r.json()
 
-                    st.subheader(f"📍 {place['name']}, {place.get('admin1', '')}")
-                    a, b, c, d = st.columns(4)
-                    a.metric("🌡️ तापमान" if is_mr else "🌡️ Temperature", f"{current['temperature_2m']} °C")
-                    b.metric("🤗 शरीराला लागणारे तापमान" if is_mr else "🤗 Feels Like", f"{current['apparent_temperature']} °C")
-                    c.metric("💧 आर्द्रता" if is_mr else "💧 Humidity", f"{current['relative_humidity_2m']} %")
-                    d.metric("💨 वाऱ्याचा वेग" if is_mr else "💨 Wind Speed", f"{current['wind_speed_10m']} km/h")
+                cur = data["current"]
+                hourly = data["hourly"]
+                daily = data["daily"]
 
-                    # Today's hourly temperature chart (first 24 hours)
-                    hourly = weather["hourly"]
-                    hourly_df = pd.DataFrame({
-                        "Time": hourly["time"][:24],
-                        "Temperature": hourly["temperature_2m"][:24],
-                        "Feels Like": hourly["apparent_temperature"][:24]
-                    })
-                    hourly_df["Time"] = pd.to_datetime(hourly_df["Time"]).dt.strftime("%H:%M")
-                    hourly_df = hourly_df.set_index("Time")
+                st.success(
+                    f"📍 {loc['name']}, {loc['country']}"
+                )
 
-                    st.subheader("📈 " + ("आजच्या 24 तासांचे तापमान" if is_mr else "Today's 24-Hour Temperature"))
-                    st.line_chart(hourly_df)
+                # TODAY WEATHER
+                st.subheader("🌤️ आजचे हवामान")
 
-                    # Seven-day forecast with weekday and date
-                    daily = weather["daily"]
-                    day_labels = [
-                        f"{datetime.strptime(day, '%Y-%m-%d').strftime('%a')} ({datetime.strptime(day, '%Y-%m-%d').strftime('%d-%m')})"
-                        for day in daily["time"]
+                left, right = st.columns([2, 1])
+
+                with left:
+
+                    st.markdown("### 📈 आजचा तापमान आलेख")
+
+                    today = cur["time"][:10]
+
+                    hours = [
+                        i for i, t in enumerate(hourly["time"])
+                        if t.startswith(today)
                     ]
-                    chart_df = pd.DataFrame({
-                        "Day / Date": day_labels,
-                        "Maximum": daily["temperature_2m_max"],
-                        "Minimum": daily["temperature_2m_min"]
-                    }).set_index("Day / Date")
 
-                    st.subheader("📅 " + ("पुढील 7 दिवसांचे तापमान" if is_mr else "Next 7 Days Temperature"))
-                    st.line_chart(chart_df)
-                    rain_df = pd.DataFrame({
-                        "Day / Date": day_labels,
-                        "Rain Chance (%)": daily["precipitation_probability_max"]
-                    }).set_index("Day / Date")
-                    st.subheader("🌧️ " + ("पावसाची शक्यता" if is_mr else "Rain Probability"))
-                    st.bar_chart(rain_df)
+                    chart_data = pd.DataFrame({
+                        "वेळ": [
+                            hourly["time"][i][11:16]
+                            for i in hours
+                        ],
+                        "तापमान (°C)": [
+                            hourly["temperature_2m"][i]
+                            for i in hours
+                        ]
+                    })
 
-            except requests.RequestException:
-                st.error("हवामान माहिती मिळवता आली नाही. इंटरनेट तपासा." if is_mr else "Could not get weather information. Check your internet connection.")
-            except (KeyError, ValueError, TypeError):
-                st.error("हवामान माहिती वाचताना त्रुटी आली." if is_mr else "An error occurred while reading weather data.")
+                    st.line_chart(
+                        chart_data.set_index("वेळ"),
+                        use_container_width=True
+                    )
 
-# -------------------------------------------------
+                with right:
+
+                    st.markdown("### 🌡️ सध्याची माहिती")
+
+                    st.metric(
+                        "तापमान",
+                        f"{cur['temperature_2m']} °C"
+                    )
+
+                    st.metric(
+                        "आर्द्रता",
+                        f"{cur['relative_humidity_2m']} %"
+                    )
+
+                    st.metric(
+                        "वाऱ्याचा वेग",
+                        f"{cur['wind_speed_10m']} km/h"
+                    )
+
+                    st.metric(
+                        "शरीराला जाणवणारे तापमान",
+                        f"{cur['apparent_temperature']} °C"
+                    )
+
+                    st.metric(
+                        "पर्जन्यमान",
+                        f"{cur['precipitation']} mm"
+                    )
+
+                # NEXT 7 DAYS
+                st.divider()
+
+                st.subheader("📅 पुढील 7 दिवसांचा हवामान अंदाज")
+
+                marathi_days = [
+                    "सोमवार", "मंगळवार", "बुधवार",
+                    "गुरुवार", "शुक्रवार", "शनिवार",
+                    "रविवार"
+                ]
+
+                forecast_rows = []
+
+                for i in range(len(daily["time"])):
+
+                    date = pd.to_datetime(daily["time"][i])
+
+                    day_name = marathi_days[date.weekday()]
+
+                    forecast_rows.append({
+                        "वार": day_name,
+                        "तारीख": date.strftime("%d-%m-%Y"),
+                        "कमाल तापमान (°C)": daily["temperature_2m_max"][i],
+                        "किमान तापमान (°C)": daily["temperature_2m_min"][i],
+                        "पावसाची शक्यता (%)": daily["precipitation_probability_max"][i]
+                    })
+
+                forecast_df = pd.DataFrame(forecast_rows)
+              # COMPACT CENTER ALIGNED TABLE
+
+                styled_df = (
+                    forecast_df.style
+                    .set_properties(
+                        **{
+                            "text-align": "center",
+                            "padding": "5px",
+                            "width": "110px",
+                            "max-width": "110px"
+                        }
+                    )
+                    .set_properties(
+                        subset=["वार", "तारीख"],
+                        **{
+                            "width": "80px",
+                            "max-width": "80px"
+                        }
+                    )
+                    .set_table_styles([
+                        {
+                            "selector": "th",
+                            "props": [
+                                ("text-align", "center"),
+                                ("padding", "6px"),
+                                ("white-space", "normal")
+                            ]
+                        },
+                        {
+                            "selector": "table",
+                            "props": [
+                                ("table-layout", "fixed"),
+                                ("width", "auto"),
+                                ("margin", "auto")
+                            ]
+                        }
+                    ])
+                )
+
+                st.table(styled_df)
+                
+                    
+
+            except requests.RequestException as e:
+                st.error(f"हवामान माहिती मिळवताना त्रुटी: {e}")
+
+            except Exception as e:
+                st.error(f"काहीतरी चूक झाली: {e}")
+
+
 # CROP GUIDANCE
-# -------------------------------------------------
-elif page == labels["crop"]:
-    st.title("🌱 " + labels["crop"])
-    crops = ["कांदा / Onion", "कापूस / Cotton", "सोयाबीन / Soybean",
-             "मका / Maize", "द्राक्ष / Grapes", "गहू / Wheat"]
-    crop = st.selectbox(
-        "🌱 पीक निवडा / Select Crop",
-        ["-- पीक निवडा / Select Crop --"] + crops
-    )
+elif page == menu[3]:
 
-    crop_info = {
-        "कांदा / Onion": {
-            "title": "कांदा लागवड मार्गदर्शन / Onion Crop Guidance",
-            "योग्य कालावधी": "स्थानिक हवामान आणि वाणानुसार लागवडीचा कालावधी ठरवा.",
-            "पाण्याचे नियोजन": "मातीतील ओलावा पाहून गरजेनुसार पाणी द्या; पाणी साचू देऊ नका.",
-            "खत व्यवस्थापन": "माती परीक्षणानुसार संतुलित खतांचा वापर करा.",
-            "काढणी": "पाती वाळू लागल्यावर आणि कांद्याची मान मऊ झाल्यावर काढणीची तयारी करा."
-        },
+    st.title("🌱 Smart Crop Advisory")
+    st.caption("स्मार्ट पीक मार्गदर्शन | Smart Farming Information")
+
+    crop_data = {
+
         "कापूस / Cotton": {
-            "title": "कापूस पीक मार्गदर्शन / Cotton Crop Guidance",
-            "योग्य कालावधी": "पेरणीपूर्वी स्थानिक कृषी विभागाचा सल्ला घ्या.",
-            "पाण्याचे नियोजन": "पिकाच्या अवस्थेनुसार पाणी द्या आणि पाण्याचा निचरा ठेवा.",
-            "खत व्यवस्थापन": "माती परीक्षण आणि शिफारशीनुसार खतांचा वापर करा.",
-            "काढणी": "बोंडे पूर्ण उमलल्यानंतर स्वच्छ व कोरड्या हवामानात वेचणी करा."
+            "🌤️ हवामान सल्ला": "उबदार हवामान आणि पिकाच्या सुरुवातीच्या वाढीसाठी योग्य परिस्थिती आवश्यक असते. अतिवृष्टी आणि पाणी साचण्यापासून संरक्षण करा.",
+            "🌾 जमिनीचा प्रकार": "मध्यम ते खोल, पाण्याचा निचरा होणारी काळी जमीन उपयुक्त असते.",
+            "🐛 कीड व रोग": "बोंडअळी, मावा, तुडतुडे आणि पानांवरील रोगांची नियमित पाहणी करा. प्रादुर्भाव दिसल्यास कृषी तज्ज्ञांचा सल्ला घ्या.",
+            "💧 सिंचन पद्धती": "ठिबक सिंचन किंवा योग्य पद्धतीने पाणी द्या. जमिनीत पाणी साचू देऊ नका.",
+            "📅 वाढीचे टप्पे": "उगवण, रोपवाढ, फुलधारणा, बोंडधारणा आणि बोंड उघडणे.",
+            "🌿 आंतरपीक": "हिरवा मूग, उडीद किंवा सोयाबीन यांसारख्या पिकांचा विचार करता येतो.",
+            "📊 उत्पादन व साठवणूक": "पूर्ण वाढलेला कापूस वेचून स्वच्छ आणि कोरड्या जागी साठवा.",
+            "⚠️ महत्त्वाच्या सूचना": "शेतातील तण नियंत्रण, पिकांचे निरीक्षण आणि योग्य वेळी वेचणी करा.",
+            "📚 कृषी योजना": "पीक विमा, कृषी यांत्रिकीकरण आणि इतर लागू योजनांची अधिकृत माहिती तपासा."
         },
+
         "सोयाबीन / Soybean": {
-            "title": "सोयाबीन पीक मार्गदर्शन / Soybean Crop Guidance",
-            "योग्य कालावधी": "पावसाची सुरुवात आणि जमिनीतील ओलावा पाहून पेरणी करा.",
-            "पाण्याचे नियोजन": "पाणी साचणार नाही याची काळजी घ्या.",
-            "खत व्यवस्थापन": "माती परीक्षणानुसार शिफारस केलेली खते वापरा.",
-            "काढणी": "शेंगा परिपक्व झाल्यावर योग्य वेळी काढणी करा."
+            "🌤️ हवामान सल्ला": "सोयाबीनसाठी उबदार हवामान आणि योग्य पावसाची गरज असते. सतत पाणी साचणे टाळा.",
+            "🌾 जमिनीचा प्रकार": "मध्यम ते खोल, चांगला निचरा असलेली जमीन योग्य असते.",
+            "🐛 कीड व रोग": "पिवळा मोझॅक, खोडमाशी आणि पाने खाणाऱ्या अळ्यांचे निरीक्षण करा.",
+            "💧 सिंचन पद्धती": "पावसाचा अंदाज आणि जमिनीतील ओलावा पाहून सिंचनाचे नियोजन करा.",
+            "📅 वाढीचे टप्पे": "उगवण, फांद्या फुटणे, फुलधारणा, शेंगा तयार होणे आणि दाणे भरणे.",
+            "🌿 आंतरपीक": "तूर किंवा इतर योग्य पिकांसोबत आंतरपीक पद्धतीचा विचार करता येतो.",
+            "📊 उत्पादन व साठवणूक": "शेंगा परिपक्व झाल्यावर काढणी करा. दाणे वाळवून कोरड्या जागी ठेवा.",
+            "⚠️ महत्त्वाच्या सूचना": "पाणी साचू देऊ नका. बियाण्याची गुणवत्ता आणि पेरणीची वेळ तपासा.",
+            "📚 कृषी योजना": "पीक विमा आणि शासकीय अनुदान योजनांची माहिती तपासा."
         },
+
+        "कांदा / Onion": {
+            "🌤️ हवामान सल्ला": "कांद्याच्या वाढीसाठी सौम्य हवामान उपयुक्त असते. अतिउष्णता आणि अवकाळी पावसाची काळजी घ्या.",
+            "🌾 जमिनीचा प्रकार": "भुसभुशीत, सुपीक आणि चांगला निचरा होणारी जमीन उपयुक्त असते.",
+            "🐛 कीड व रोग": "फुलकिडे, जांभळा करपा आणि मुळकुज यांचे नियमित निरीक्षण करा.",
+            "💧 सिंचन पद्धती": "हलक्या प्रमाणात आणि गरजेनुसार पाणी द्या. पाणी साचू देऊ नका.",
+            "📅 वाढीचे टप्पे": "रोपवाटिका, पुनर्लागवड, पानांची वाढ, कांदा तयार होणे आणि परिपक्वता.",
+            "🌿 आंतरपीक": "कांद्याच्या हंगामानुसार आणि लागवडीच्या पद्धतीनुसार योग्य आंतरपीक निवडा.",
+            "📊 उत्पादन व साठवणूक": "योग्य परिपक्वतेनंतर कांद्याची काढणी करून व्यवस्थित वाळवा. हवेशीर जागेत साठवा.",
+            "⚠️ महत्त्वाच्या सूचना": "रोपांची गुणवत्ता, योग्य अंतर आणि शेतातील निचरा याकडे लक्ष द्या.",
+            "📚 कृषी योजना": "पीक विमा, कांदा साठवणूक आणि कृषी अनुदान योजनांची अधिकृत माहिती तपासा."
+        },
+
         "मका / Maize": {
-            "title": "मका पीक मार्गदर्शन / Maize Crop Guidance",
-            "योग्य कालावधी": "हंगाम व स्थानिक हवामानानुसार पेरणी करा.",
-            "पाण्याचे नियोजन": "फुलोरा आणि दाणे भरण्याच्या अवस्थेत पाण्याची कमतरता होऊ देऊ नका.",
-            "खत व्यवस्थापन": "माती परीक्षणानुसार खतांचे नियोजन करा.",
-            "काढणी": "कणसे परिपक्व व दाणे योग्यरीत्या सुकल्यावर काढणी करा."
+            "🌤️ हवामान सल्ला": "मक्यासाठी उबदार हवामान योग्य असते. फुलोरा आणि दाणे भरण्याच्या काळात पाण्याचा ताण टाळा.",
+            "🌾 जमिनीचा प्रकार": "सुपीक, मध्यम आणि चांगला निचरा असलेली जमीन उपयुक्त असते.",
+            "🐛 कीड व रोग": "लष्करी अळी, खोडकिडा आणि पानांवरील रोगांची पाहणी करा.",
+            "💧 सिंचन पद्धती": "पिकाच्या वाढीच्या टप्प्यानुसार पाणी द्या. विशेषतः फुलोरा आणि दाणे भरण्याच्या काळात लक्ष द्या.",
+            "📅 वाढीचे टप्पे": "उगवण, पानांची वाढ, तुरा येणे, कणसात दाणे तयार होणे आणि परिपक्वता.",
+            "🌿 आंतरपीक": "योग्य अंतर आणि हंगामानुसार कडधान्य पिकांचा विचार करता येतो.",
+            "📊 उत्पादन व साठवणूक": "कणसे परिपक्व झाल्यावर काढणी करा. दाणे योग्य प्रकारे वाळवून साठवा.",
+            "⚠️ महत्त्वाच्या सूचना": "तण नियंत्रण, योग्य अंतर आणि पिकांचे नियमित निरीक्षण करा.",
+            "📚 कृषी योजना": "पीक विमा आणि कृषी यांत्रिकीकरण योजनांची माहिती तपासा."
         },
+
         "द्राक्ष / Grapes": {
-            "title": "द्राक्ष पीक मार्गदर्शन / Grapes Crop Guidance",
-            "योग्य कालावधी": "छाटणी व हंगामाचे नियोजन स्थानिक कृषी तज्ज्ञांच्या सल्ल्याने करा.",
-            "पाण्याचे नियोजन": "ठिबक सिंचनाद्वारे गरजेनुसार पाणी द्या.",
-            "खत व्यवस्थापन": "माती व पाणी परीक्षणानुसार अन्नद्रव्यांचे नियोजन करा.",
-            "काढणी": "बाजारपेठेचा प्रकार आणि फळांची परिपक्वता पाहून काढणी करा."
+            "🌤️ हवामान सल्ला": "द्राक्षांसाठी योग्य तापमान आणि हवामान व्यवस्थापन महत्त्वाचे आहे. पावसाळ्यात रोगांचा धोका वाढू शकतो.",
+            "🌾 जमिनीचा प्रकार": "खोल, सुपीक आणि चांगला निचरा असलेली जमीन आवश्यक असते.",
+            "🐛 कीड व रोग": "भुरी, केवडा आणि मिलीबग यांचे नियमित निरीक्षण करा.",
+            "💧 सिंचन पद्धती": "ठिबक सिंचनाद्वारे पिकाच्या वाढीच्या टप्प्यानुसार पाणी व्यवस्थापन करा.",
+            "📅 वाढीचे टप्पे": "छाटणी, नवीन फुटी, फुलोरा, फळधारणा, घड वाढ आणि फळ परिपक्वता.",
+            "🌿 आंतरपीक": "द्राक्षबागेत आंतरपीक घेण्यापूर्वी तज्ज्ञांचा सल्ला घ्या.",
+            "📊 उत्पादन व साठवणूक": "योग्य परिपक्वतेवर घडांची काढणी करा. वाहतूक आणि साठवणुकीत काळजी घ्या.",
+            "⚠️ महत्त्वाच्या सूचना": "छाटणी, वेलींचे व्यवस्थापन, घडांची गुणवत्ता आणि रोगांचे निरीक्षण करा.",
+            "📚 कृषी योजना": "फलोत्पादन, ठिबक सिंचन आणि शासकीय अनुदान योजनांची माहिती तपासा."
         },
+
         "गहू / Wheat": {
-            "title": "गहू पीक मार्गदर्शन / Wheat Crop Guidance",
-            "योग्य कालावधी": "स्थानिक शिफारशीनुसार योग्य पेरणी कालावधी निवडा.",
-            "पाण्याचे नियोजन": "पीक अवस्थेनुसार वेळेवर पाणी द्या.",
-            "खत व्यवस्थापन": "माती परीक्षणानुसार संतुलित खतांचा वापर करा.",
-            "काढणी": "दाणे कठीण व पीक सोनेरी झाल्यावर काढणी करा."
+            "🌤️ हवामान सल्ला": "गव्हासाठी थंड हवामान उपयुक्त असते. दाणे भरण्याच्या वेळी जास्त उष्णतेचा परिणाम होऊ शकतो.",
+            "🌾 जमिनीचा प्रकार": "सुपीक, मध्यम ते भारी आणि पाण्याचा योग्य निचरा होणारी जमीन उपयुक्त असते.",
+            "🐛 कीड व रोग": "तांबेरा, तुडतुडे आणि इतर पानांवरील रोगांचे निरीक्षण करा.",
+            "💧 सिंचन पद्धती": "पिकाच्या महत्त्वाच्या वाढीच्या टप्प्यांनुसार सिंचनाचे नियोजन करा.",
+            "📅 वाढीचे टप्पे": "उगवण, फुटवे, कांडी वाढ, ओंबी बाहेर येणे, फुलोरा आणि दाणे भरणे.",
+            "🌿 आंतरपीक": "गव्हासाठी पीक फेरपालट म्हणून कडधान्य पिकांचा विचार करता येतो.",
+            "📊 उत्पादन व साठवणूक": "दाणे परिपक्व आणि कोरडे झाल्यावर काढणी करा. स्वच्छ व कोरड्या जागी साठवा.",
+            "⚠️ महत्त्वाच्या सूचना": "योग्य वेळी पेरणी, तण नियंत्रण आणि पाण्याचे नियोजन करा.",
+            "📚 कृषी योजना": "पीक विमा, बियाणे आणि कृषी यांत्रिकीकरण योजनांची माहिती तपासा."
         }
     }
 
+    crop = st.selectbox(
+        "🌱 पीक निवडा / Select Crop",
+        ["-- पीक निवडा / Select Crop --"] + list(crop_data.keys()),
+        key="crop_selection"
+    )
+
     if crop != "-- पीक निवडा / Select Crop --":
-        selected = crop_info[crop]
-        st.subheader("🌾 " + selected["title"])
-        for heading, detail in list(selected.items())[1:]:
-            st.markdown(f"### 📌 {heading}")
-            st.write(detail)
-        st.info("महत्त्वाची सूचना: आपल्या भागातील हवामान, माती आणि कृषी विभागाच्या शिफारशींनुसार निर्णय घ्या.")
 
-# -------------------------------------------------
+        st.success("निवडलेले पीक / Selected Crop: " + crop)
+
+        st.divider()
+
+        for heading, information in crop_data[crop].items():
+
+            with st.expander(heading, expanded=True):
+                st.write(information)
+
+        st.divider()
+
+        st.caption(
+            "टीप: ही प्राथमिक शैक्षणिक माहिती आहे. "
+            "खतांचे प्रमाण, औषधोपचार आणि प्रत्यक्ष शेतीचे निर्णय "
+            "माती परीक्षण व स्थानिक कृषी तज्ज्ञांच्या सल्ल्यानुसार घ्या."
+        )
+
+
 # FARMER RECORDS
-# -------------------------------------------------
-elif page == labels["records"]:
-    st.title("📋 " + labels["records"])
-    with get_connection() as conn:
-        df = pd.read_sql_query("SELECT * FROM farmers ORDER BY id DESC", conn)
+elif page == menu[4]:
 
-    if df.empty:
-        st.info("अजून शेतकरी नोंदी उपलब्ध नाहीत." if is_mr else "No farmer records available yet.")
-    else:
-        search = st.text_input("नाव / गाव / मोबाईल शोधा" if is_mr else "Search name / village / mobile")
-        if search.strip():
-            mask = df.astype(str).apply(
-                lambda col: col.str.contains(search.strip(), case=False, na=False)
-            ).any(axis=1)
-            df = df[mask]
+    st.title("📋 " + page)
 
-        st.dataframe(df, use_container_width=True, hide_index=True)
+    data = read_farmers()
 
-        st.subheader("✏️ " + ("नोंद संपादित करा" if is_mr else "Edit Record"))
-        ids = df["id"].tolist()
-        if ids:
-            selected_id = st.selectbox("नोंद क्रमांक / Record ID", ids)
-            selected_row = df[df["id"] == selected_id].iloc[0]
+    if data:
+
+        df = pd.DataFrame(
+            data,
+            columns=[
+                "ID",
+                "Farmer Name",
+                "District",
+                "Taluka",
+                "Village",
+                "Mobile Number",
+                "Land (Acres)"
+            ]
+        )
+
+        search = st.text_input(
+            "🔍 शेतकरी शोधा / Search Farmer",
+            key="search_farmer"
+        )
+
+        if search:
+            df = df[
+                df.astype(str).apply(
+                    lambda row: row.str.contains(
+                        search,
+                        case=False,
+                        na=False
+                    ).any(),
+                    axis=1
+                )
+            ]
+
+        if not df.empty:
+
+            st.dataframe(
+                df,
+                hide_index=True,
+                use_container_width=True
+            )
+
+            # EDIT
+            st.subheader("✏️ Edit Farmer Record")
+
+            edit_id = st.selectbox(
+                "Select Farmer ID",
+                df["ID"].tolist(),
+                key="edit_farmer_id"
+            )
+
+            farmer = df[df["ID"] == edit_id].iloc[0]
 
             with st.form("edit_farmer_form"):
-                edit_name = st.text_input("नाव / Name", value=str(selected_row["name"] or ""))
-                edit_district = st.text_input("जिल्हा / District", value=str(selected_row["district"] or ""))
-                edit_taluka = st.text_input("तालुका / Taluka", value=str(selected_row["taluka"] or ""))
-                edit_village = st.text_input("गाव / Village", value=str(selected_row["village"] or ""))
-                edit_mobile = st.text_input("मोबाईल / Mobile", value=str(selected_row["mobile"] or ""), max_chars=10)
-                current_land = float(selected_row["land"]) if pd.notna(selected_row["land"]) else 0.0
-                edit_land = st.number_input("जमीन (एकर) / Land (Acres)", min_value=0.0, value=max(0.0, current_land), step=0.5)
-                update = st.form_submit_button("Update / अपडेट करा")
 
-            if update:
-                if not edit_name.strip() or not edit_mobile.isdigit() or len(edit_mobile) != 10:
-                    st.error("नाव आणि योग्य 10 अंकी मोबाईल क्रमांक भरा." if is_mr else "Enter a name and valid 10-digit mobile number.")
-                else:
-                    with get_connection() as conn:
-                        conn.execute("""
-                            UPDATE farmers
-                            SET name=?, district=?, taluka=?, village=?, mobile=?, land=?
-                            WHERE id=?
-                        """, (edit_name.strip(), edit_district.strip(), edit_taluka.strip(),
-                              edit_village.strip(), edit_mobile, edit_land, int(selected_id)))
-                        conn.commit()
-                    st.success("नोंद अपडेट झाली. पान Refresh करा." if is_mr else "Record updated. Refresh the page.")
+                edit_name = st.text_input(
+                    "Farmer Name",
+                    value=str(farmer["Farmer Name"])
+                )
+
+                edit_district = st.text_input(
+                    "District",
+                    value=str(farmer["District"])
+                )
+
+                edit_taluka = st.text_input(
+                    "Taluka",
+                    value=str(farmer["Taluka"])
+                )
+
+                edit_village = st.text_input(
+                    "Village",
+                    value=str(farmer["Village"])
+                )
+
+                edit_mobile = st.text_input(
+                    "Mobile Number",
+                    value=str(farmer["Mobile Number"])
+                )
+
+                edit_land = st.number_input(
+                    "Land (Acres)",
+                    min_value=0.0,
+                    value=float(farmer["Land (Acres)"]),
+                    step=0.5
+                )
+
+                update = st.form_submit_button("Update Record")
+
+                if update:
+
+                    if (
+                        edit_name.strip()
+                        and edit_mobile.isdigit()
+                        and len(edit_mobile) == 10
+                        and edit_land > 0
+                    ):
+
+                        update_farmer(
+                            int(edit_id),
+                            edit_name,
+                            edit_district,
+                            edit_taluka,
+                            edit_village,
+                            edit_mobile,
+                            edit_land
+                        )
+
+                        st.success("माहिती अपडेट झाली!")
+                        st.rerun()
+
+                    else:
+                        st.warning("कृपया योग्य माहिती भरा.")
+
+            # DELETE
+            st.subheader("🗑️ Delete Farmer Record")
+
+            selected_id = st.selectbox(
+                "Select Farmer ID to Delete",
+                df["ID"].tolist(),
+                key="delete_farmer_id"
+            )
+
+            confirm = st.checkbox(
+                "मी ही नोंद डिलीट करण्यास सहमत आहे.",
+                key="confirm_delete"
+            )
+
+            if st.button("Delete Record"):
+
+                if confirm:
+                    delete_farmer(int(selected_id))
+                    st.success("नोंद डिलीट झाली!")
                     st.rerun()
 
-            st.subheader("🗑️ " + ("नोंद हटवा" if is_mr else "Delete Record"))
-            confirm_delete = st.checkbox("ही नोंद हटवायची आहे / I want to delete this record")
-            if st.button("Delete / हटवा", type="secondary"):
-                if confirm_delete:
-                    with get_connection() as conn:
-                        conn.execute("DELETE FROM farmers WHERE id=?", (int(selected_id),))
-                        conn.commit()
-                    st.success("नोंद हटवली." if is_mr else "Record deleted.")
-                    st.rerun()
                 else:
-                    st.warning("हटवण्यापूर्वी checkbox निवडा." if is_mr else "Please confirm before deleting.")
+                    st.warning("कृपया आधी Confirmation द्या.")
 
-# -------------------------------------------------
+        else:
+            st.warning("नोंद सापडली नाही. / No record found.")
+
+    else:
+        st.info("अजून नोंदी नाहीत. / No records yet.")
+
+
 # ABOUT
-# -------------------------------------------------
-elif page == labels["about"]:
-    st.title("ℹ️ " + labels["about"])
-    st.markdown("""
-    ### 🌱 Smart Management System
-    *Smart Farmer Weather & Crop Advisory*
+elif page == menu[5]:
 
-    *Academic Year / शैक्षणिक वर्ष:* 2026–2027
+    st.title("ℹ️ " + page)
 
-    *Project Members / प्रकल्प सदस्य:*
-    - Kunal Khare
-    - Prathamesh Aware
-    - Ritesh Dhakne
+    st.markdown("## 🌱 Smart Management System")
 
-    *Course:* COPA ITI
-    """)
-    st.caption("हा शैक्षणिक प्रकल्प माहिती व मार्गदर्शनासाठी तयार केला आहे.")
+    st.write(
+        "Python, Streamlit आणि SQLite वापरून तयार केलेला "
+        "COPA ITI शैक्षणिक प्रकल्प."
+    )
+
+    st.info("📅 Academic Year / शैक्षणिक वर्ष: 2026-2027")
+
+    st.subheader("👨‍🎓 Project Team / प्रकल्प विद्यार्थी")
+
+    students = [
+        "Ritesh Dhakne",
+        "Kunal Khare",
+        "Prathamesh Aware",
+    ]
+
+    for i, student in enumerate(students, start=1):
+        st.write(f"{i}. {student}")
+
+    st.markdown("---")
+
+    st.caption(
+        "पीक मार्गदर्शन प्राथमिक स्वरूपाचे आहे. "
+        "प्रत्यक्ष खत/औषध वापरण्यापूर्वी कृषी तज्ज्ञांचा सल्ला घ्या."
+    )
+
+    st.success("Thank You! 🌱")
+
+
+# FOOTER
+st.markdown("---")
+st.caption("🌱 Smart Management System")
+
+# BOTTOM NAVIGATION BUTTONS
+
+st.markdown("---")
+
+left, middle, right = st.columns(3)
+
+with left:
+    if st.session_state.page_index > 0:
+        if st.button("⬅️ Back", use_container_width=True):
+            st.session_state.page_index -= 1
+            st.rerun()
+
+with middle:
+    if st.button("🏠 Home", use_container_width=True):
+        st.session_state.page_index = 0
+        st.rerun()
+
+with right:
+    if st.session_state.page_index < len(menu) - 1:
+        if st.button("Next ➡️", use_container_width=True):
+            st.session_state.page_index += 1
+            st.rerun()
