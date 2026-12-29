@@ -776,6 +776,27 @@ elif page == menu[4]:
     st.title("🌱 Smart Crop Advisory")
     st.caption("स्मार्ट पीक मार्गदर्शन | Smart Farming Information")
 
+    st.subheader("📷 Crop Camera & Image Upload")
+    st.caption("स्मार्ट पीक मार्गदर्शन | Smart Farming Information")
+
+    camera_photo = st.camera_input(
+        "📸 पिकाचा फोटो काढा",
+        key="crop_camera"
+    )
+
+    st.markdown("### 🖼️ Gallery मधून फोटो निवडा")
+
+    uploaded_photo = st.file_uploader(
+        "Select Crop Image",
+        type=["jpg", "jpeg", "png"],
+        key="crop_gallery",
+        label_visibility="visible"
+    )
+
+    if uploaded_photo:
+        st.success("Photo Uploaded Successfully!")
+        st.image(uploaded_photo, use_container_width=True)
+
     crop_data = {
 
         "कापूस / Cotton": {
