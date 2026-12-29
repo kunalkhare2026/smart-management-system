@@ -3,6 +3,8 @@ import sqlite3
 import requests
 import pandas as pd
 import hmac
+import hashlib
+import secrets
 
 st.set_page_config(
     page_title="Smart Farmer Weather & Crop Advisory",
@@ -74,15 +76,67 @@ def setup_db():
             con.execute(
                 "ALTER TABLE farmers ADD COLUMN taluka TEXT"
             )
+        if "username" not in columns:
+            con.execute(
+                 "ALTER TABLE farmers ADD COLUMN username TEXT"
+            )
+
+        if "password_hash" not in columns:
+             con.execute(
+                    "ALTER TABLE farmers ADD COLUMN password_hash TEXT"
+            )
 
 
-def save_farmer(name, district, taluka, village, mobile, land):
+def hash_password(password):
+    salt = secrets.token_hex(16)
+
+    password_hash = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode(),
+        salt.encode(),
+        200000
+    ).hex()
+
+    return salt + "$" + password_hash
+
+def verify_password(password, stored_hash):
+    try:
+        salt, saved_hash = stored_hash.split("$", 1)
+
+        new_hash = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode(),
+            salt.encode(),
+            200000
+        ).hex()
+
+        return hmac.compare_digest(new_hash, saved_hash)
+
+    except (ValueError, AttributeError):
+        return False
+
+def username_exists(username):
+    with sqlite3.connect(DB) as con:
+        result = con.execute(
+            "SELECT id FROM farmers WHERE username = ?",
+            (username,)
+        ).fetchone()
+
+    return result is not None
+
+
+def save_farmer(name, district, taluka, village, mobile, land, username, password):
+    password_hash = hash_password(password)
+
     with sqlite3.connect(DB) as con:
         con.execute("""
             INSERT INTO farmers
-            (name, district, taluka, village, mobile, land)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (name, district, taluka, village, mobile, land))
+            (name, district, taluka, village, mobile, land, username, password_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            name, district, taluka, village,
+            mobile, land, username, password_hash
+        ))
 
 def delete_farmer(farmer_id):
     conn = sqlite3.connect(DB)
@@ -121,6 +175,14 @@ def read_farmers():
             ORDER BY id DESC
         """).fetchall()
 
+def get_farmer_by_username(username):
+    with sqlite3.connect(DB) as con:
+        return con.execute("""
+            SELECT id, name, district, taluka,
+                   village, mobile, land, password_hash
+            FROM farmers
+            WHERE username = ?
+        """, (username,)).fetchone()
 
 setup_db()
 
@@ -188,6 +250,7 @@ if mr:
     menu = [
         "मुख्यपृष्ठ",
         "शेतकरी नोंदणी",
+        "शेतकरी लॉगिन",
         "हवामान माहिती",
         "पीक मार्गदर्शन",
         "शेतकरी नोंदी",
@@ -197,6 +260,7 @@ else:
     menu = [
         "Home",
         "Farmer Registration",
+        "Farmer Login",
         "Weather Information",
         "Crop Guidance",
         "Farmer Records",
@@ -254,11 +318,11 @@ if page == menu[0]:
     st.subheader("मुख्य सुविधा / Main Features")
 
     features = [
-        ("👨‍🌾 Farmer Registration", "शेतकरी नोंदणी", 1),
-        ("🌦️ Live Weather", "हवामान माहिती", 2),
-        ("🌱 Crop Guidance", "पीक मार्गदर्शन", 3),
-        ("📋 Farmer Records", "शेतकरी नोंदी", 4),
-        ("ℹ️ About Project", "प्रकल्पाबद्दल", 5)
+    ("👨‍🌾 Farmer Registration", "शेतकरी नोंदणी", 1),
+    ("🔐 Farmer Login", "शेतकरी लॉगिन", 2),
+    ("🌦️ Live Weather", "हवामान माहिती", 3),
+    ("🌱 Crop Guidance", "पीक मार्गदर्शन", 4),
+    ("ℹ️ About Project", "प्रकल्पाबद्दल", 6)
     ]
 
     for english, marathi, index in features:
@@ -359,6 +423,17 @@ elif page == menu[1]:
         key="registration_land"
     )
 
+    username = st.text_input(
+    "Username तयार करा",
+    key="farmer_username"
+    )
+
+    password = st.text_input(
+    "Password तयार करा",
+    type="password",
+    key="farmer_password"
+    )
+
     if st.button("माहिती नोंदवा / Save Details"):
 
         if not name.strip():
@@ -370,6 +445,15 @@ elif page == menu[1]:
         elif land <= 0:
             st.warning("शेतीचे क्षेत्र भरा.")
 
+        elif not username.strip() or " " in username:
+            st.warning("योग्य Username तयार करा. Space वापरू नका.")
+
+        elif len(password) < 8:
+            st.warning("Password किमान 8 अक्षरांचा असावा.")
+
+        elif username_exists(username.strip()):
+            st.warning("हा Username आधीच वापरला आहे.")
+
         else:
             save_farmer(
                 name,
@@ -377,14 +461,87 @@ elif page == menu[1]:
                 taluka,
                 village,
                 mobile,
-                land
+                land,
+                username.strip(),
+                password
             )
 
-            st.success("माहिती यशस्वीरित्या सेव्ह झाली!")
+            st.success("शेतकरी नोंदणी यशस्वी झाली!")
 
+# FARMER LOGIN
+elif page == menu[2]:
+
+    st.title("🔐 शेतकरी लॉगिन / Farmer Login")
+
+    if "farmer_logged_in" not in st.session_state:
+        st.session_state.farmer_logged_in = False
+
+    if not st.session_state.farmer_logged_in:
+
+        with st.form("farmer_login_form"):
+
+            username = st.text_input("Username")
+
+            password = st.text_input(
+                "Password",
+                type="password"
+            )
+
+            login = st.form_submit_button("Login / लॉगिन")
+
+            if login:
+
+                farmer = get_farmer_by_username(
+                    username.strip()
+                )
+
+                if farmer and verify_password(
+                    password,
+                    farmer[7]
+                ):
+
+                    st.session_state.farmer_logged_in = True
+                    st.session_state.farmer_id = farmer[0]
+
+                    st.success("लॉगिन यशस्वी!")
+                    st.rerun()
+
+                else:
+                    st.error("चुकीचे Username किंवा Password!")
+
+    else:
+
+        st.subheader("👨‍🌾 माझी माहिती / My Profile")
+
+        with sqlite3.connect(DB) as con:
+            farmer = con.execute("""
+                SELECT id, name, district, taluka,
+                       village, mobile, land
+                FROM farmers
+                WHERE id = ?
+            """, (
+                st.session_state.farmer_id,
+            )).fetchone()
+
+        if farmer:
+
+            st.write("*नाव / Name:*", farmer[1])
+            st.write("*जिल्हा / District:*", farmer[2])
+            st.write("*तालुका / Taluka:*", farmer[3])
+            st.write("*गाव / Village:*", farmer[4])
+            st.write("*मोबाईल / Mobile:*", farmer[5])
+            st.write("*शेती / Land:*", farmer[6], "एकर")
+
+        else:
+            st.warning("माहिती उपलब्ध नाही.")
+
+        if st.button("🔒 Logout / बाहेर पडा"):
+            st.session_state.farmer_logged_in = False
+            st.session_state.pop("farmer_id", None)
+            st.rerun()
 
 # WEATHER INFORMATION
-elif page == menu[2]:
+elif page == menu[3]:
 
     st.title("🌿 हवामान माहिती")
     st.caption("आजचे हवामान आणि पुढील 7 दिवसांचा अंदाज")
@@ -614,7 +771,7 @@ elif page == menu[2]:
 
 
 # CROP GUIDANCE
-elif page == menu[3]:
+elif page == menu[4]:
 
     st.title("🌱 Smart Crop Advisory")
     st.caption("स्मार्ट पीक मार्गदर्शन | Smart Farming Information")
@@ -721,7 +878,7 @@ elif page == menu[3]:
 
 
 # FARMER RECORDS - ADMIN LOGIN PROTECTED
-elif page == menu[4]:
+elif page == menu[5]:
 
     st.title("📋 " + page)
 
@@ -914,7 +1071,7 @@ elif page == menu[4]:
             st.info("अजून नोंदी नाहीत. / No records yet.")
 
 # ABOUT
-elif page == menu[5]:
+elif page == menu[6]:
 
     st.title("ℹ️ " + page)
 
