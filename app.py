@@ -227,9 +227,8 @@ if page == menu[0]:
 
     st.markdown("""
     <div class="hero">
-        <h1>🌱 Smart Management System</h1>
-        <h2>Weather & Crop Advisory</h2>
-        <p>स्मार्ट मॅनेजमेंट सिस्टीम</p>
+        <h1>🌱 Smart Farmer Weather & Crop Advisory</h1>
+        <p>स्मार्ट शेतकरी हवामान आणि पीक मार्गदर्शन प्रणाली 🌱</p>
     </div>
     """, unsafe_allow_html=True)
 
@@ -875,7 +874,7 @@ elif page == menu[5]:
 
     st.title("ℹ️ " + page)
 
-    st.markdown("## 🌱 Smart Management System")
+    st.markdown("## 🌱 Smart Farmer Weather & Crop Advisory")
 
     st.write(
         "Python, Streamlit आणि SQLite वापरून तयार केलेला "
@@ -907,7 +906,7 @@ elif page == menu[5]:
 
 # FOOTER
 st.markdown("---")
-st.caption("🌱 Smart Management System")
+st.caption("🌱 Smart Farmer Weather & Crop Advisory")
 
 # BOTTOM NAVIGATION BUTTONS
 
