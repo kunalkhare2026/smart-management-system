@@ -2,6 +2,7 @@ import streamlit as st
 import sqlite3
 import requests
 import pandas as pd
+import hmac
 
 st.set_page_config(
     page_title="Smart Farmer Weather & Crop Advisory",
@@ -719,155 +720,198 @@ elif page == menu[3]:
         )
 
 
-# FARMER RECORDS
+# FARMER RECORDS - ADMIN LOGIN PROTECTED
 elif page == menu[4]:
+
     st.title("📋 " + page)
+
     st.subheader("🔐 Admin Login")
-    
-    data = read_farmers()
 
-    if data:
+    if "admin_logged_in" not in st.session_state:
+        st.session_state.admin_logged_in = False
 
-        df = pd.DataFrame(
-            data,
-            columns=[
-                "ID",
-                "Farmer Name",
-                "District",
-                "Taluka",
-                "Village",
-                "Mobile Number",
-                "Land (Acres)"
-            ]
-        )
+    if not st.session_state.admin_logged_in:
 
-        search = st.text_input(
-            "🔍 शेतकरी शोधा / Search Farmer",
-            key="search_farmer"
-        )
+        with st.form("admin_login_form"):
 
-        if search:
-            df = df[
-                df.astype(str).apply(
-                    lambda row: row.str.contains(
-                        search,
-                        case=False,
-                        na=False
-                    ).any(),
-                    axis=1
-                )
-            ]
+            username = st.text_input("Admin Username")
 
-        if not df.empty:
-
-            st.dataframe(
-                df,
-                hide_index=True,
-                use_container_width=True
+            password = st.text_input(
+                "Admin Password",
+                type="password"
             )
 
-            # EDIT
-            st.subheader("✏️ Edit Farmer Record")
+            login = st.form_submit_button("Login")
 
-            edit_id = st.selectbox(
-                "Select Farmer ID",
-                df["ID"].tolist(),
-                key="edit_farmer_id"
-            )
+            if login:
 
-            farmer = df[df["ID"] == edit_id].iloc[0]
-
-            with st.form("edit_farmer_form"):
-
-                edit_name = st.text_input(
-                    "Farmer Name",
-                    value=str(farmer["Farmer Name"])
-                )
-
-                edit_district = st.text_input(
-                    "District",
-                    value=str(farmer["District"])
-                )
-
-                edit_taluka = st.text_input(
-                    "Taluka",
-                    value=str(farmer["Taluka"])
-                )
-
-                edit_village = st.text_input(
-                    "Village",
-                    value=str(farmer["Village"])
-                )
-
-                edit_mobile = st.text_input(
-                    "Mobile Number",
-                    value=str(farmer["Mobile Number"])
-                )
-
-                edit_land = st.number_input(
-                    "Land (Acres)",
-                    min_value=0.0,
-                    value=float(farmer["Land (Acres)"]),
-                    step=0.5
-                )
-
-                update = st.form_submit_button("Update Record")
-
-                if update:
-
-                    if (
-                        edit_name.strip()
-                        and edit_mobile.isdigit()
-                        and len(edit_mobile) == 10
-                        and edit_land > 0
-                    ):
-
-                        update_farmer(
-                            int(edit_id),
-                            edit_name,
-                            edit_district,
-                            edit_taluka,
-                            edit_village,
-                            edit_mobile,
-                            edit_land
-                        )
-
-                        st.success("माहिती अपडेट झाली!")
-                        st.rerun()
-
-                    else:
-                        st.warning("कृपया योग्य माहिती भरा.")
-
-            # DELETE
-            st.subheader("🗑️ Delete Farmer Record")
-
-            selected_id = st.selectbox(
-                "Select Farmer ID to Delete",
-                df["ID"].tolist(),
-                key="delete_farmer_id"
-            )
-
-            confirm = st.checkbox(
-                "मी ही नोंद डिलीट करण्यास सहमत आहे.",
-                key="confirm_delete"
-            )
-
-            if st.button("Delete Record"):
-
-                if confirm:
-                    delete_farmer(int(selected_id))
-                    st.success("नोंद डिलीट झाली!")
+                if (
+                    username == st.secrets["admin"]["username"]
+                    and hmac.compare_digest(
+                        password,
+                        st.secrets["admin"]["password"]
+                    )
+                ):
+                    st.session_state.admin_logged_in = True
+                    st.success("Admin Login Successful!")
                     st.rerun()
 
                 else:
-                    st.warning("कृपया आधी Confirmation द्या.")
-
-        else:
-            st.warning("नोंद सापडली नाही. / No record found.")
+                    st.error("चुकीचे Username किंवा Password!")
 
     else:
-        st.info("अजून नोंदी नाहीत. / No records yet.")
 
+        st.success("Admin Login Successful!")
+
+        if st.button("🔒 Logout"):
+
+            st.session_state.admin_logged_in = False
+            st.rerun()
+
+        data = read_farmers()
+
+        if data:
+
+            df = pd.DataFrame(
+                data,
+                columns=[
+                    "ID",
+                    "Farmer Name",
+                    "District",
+                    "Taluka",
+                    "Village",
+                    "Mobile Number",
+                    "Land (Acres)"
+                ]
+            )
+
+            search = st.text_input(
+                "🔍 शेतकरी शोधा / Search Farmer",
+                key="search_farmer"
+            )
+
+            if search:
+                df = df[
+                    df.astype(str).apply(
+                        lambda row: row.str.contains(
+                            search,
+                            case=False,
+                            na=False
+                        ).any(),
+                        axis=1
+                    )
+                ]
+
+            if not df.empty:
+
+                st.dataframe(
+                    df,
+                    hide_index=True,
+                    use_container_width=True
+                )
+
+                # EDIT
+                st.subheader("✏️ Edit Farmer Record")
+
+                edit_id = st.selectbox(
+                    "Select Farmer ID",
+                    df["ID"].tolist(),
+                    key="edit_farmer_id"
+                )
+
+                farmer = df[df["ID"] == edit_id].iloc[0]
+
+                with st.form("edit_farmer_form"):
+
+                    edit_name = st.text_input(
+                        "Farmer Name",
+                        value=str(farmer["Farmer Name"])
+                    )
+
+                    edit_district = st.text_input(
+                        "District",
+                        value=str(farmer["District"])
+                    )
+
+                    edit_taluka = st.text_input(
+                        "Taluka",
+                        value=str(farmer["Taluka"])
+                    )
+
+                    edit_village = st.text_input(
+                        "Village",
+                        value=str(farmer["Village"])
+                    )
+
+                    edit_mobile = st.text_input(
+                        "Mobile Number",
+                        value=str(farmer["Mobile Number"])
+                    )
+
+                    edit_land = st.number_input(
+                        "Land (Acres)",
+                        min_value=0.0,
+                        value=float(farmer["Land (Acres)"]),
+                        step=0.5
+                    )
+
+                    update = st.form_submit_button("Update Record")
+
+                    if update:
+
+                        if (
+                            edit_name.strip()
+                            and edit_mobile.isdigit()
+                            and len(edit_mobile) == 10
+                            and edit_land > 0
+                        ):
+
+                            update_farmer(
+                                int(edit_id),
+                                edit_name,
+                                edit_district,
+                                edit_taluka,
+                                edit_village,
+                                edit_mobile,
+                                edit_land
+                            )
+
+                            st.success("माहिती अपडेट झाली!")
+                            st.rerun()
+
+                        else:
+                            st.warning("कृपया योग्य माहिती भरा.")
+
+                # DELETE
+                st.subheader("🗑️ Delete Farmer Record")
+
+                selected_id = st.selectbox(
+                    "Select Farmer ID to Delete",
+                    df["ID"].tolist(),
+                    key="delete_farmer_id"
+                )
+
+                confirm = st.checkbox(
+                    "मी ही नोंद डिलीट करण्यास सहमत आहे.",
+                    key="confirm_delete"
+                )
+
+                if st.button("Delete Record"):
+
+                    if confirm:
+
+                        delete_farmer(int(selected_id))
+                        st.success("नोंद डिलीट झाली!")
+                        st.rerun()
+
+                    else:
+                        st.warning("कृपया आधी Confirmation द्या.")
+
+            else:
+                st.warning("नोंद सापडली नाही. / No record found.")
+
+        else:
+            st.info("अजून नोंदी नाहीत. / No records yet.")
 
 # ABOUT
 elif page == menu[5]:
