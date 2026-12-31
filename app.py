@@ -1152,3 +1152,4 @@ with right:
         if st.button("Next ➡️", use_container_width=True):
             st.session_state.page_index += 1
             st.rerun()
+ 
